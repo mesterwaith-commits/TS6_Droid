@@ -74,11 +74,38 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare Android SDK and Gradle settings
+        working-directory: TS6_Droid
+        run: |
+          yes | sudo env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME" \
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;34.0.0" > /dev/null
+          printf '%s\n' \
+            'android.useAndroidX=true' \
+            'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' \
+            'kotlin.daemon.jvmargs=-Xmx3g' > gradle.properties
+          cat gradle.properties
+
       - name: Build debug APK
         working-directory: TS6_Droid
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/gradle.log"
+
+      - name: Show build error
+        if: failure()
+        run: |
+          {
+            echo '## Build error - copy everything below'
+            echo '```'
+            grep -A 30 "What went wrong" gradle.log | head -60 || true
+            echo '--- compiler errors ---'
+            grep -E "^e: |error:|AAPT" gradle.log | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          msg=$(grep -A 12 "What went wrong" gradle.log | head -20 | tr '\n' ' ' | tr -d '%') || true
+          echo "::error title=Gradle failed::$msg"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
